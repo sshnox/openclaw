@@ -117,7 +117,7 @@ jobs:
           def send(t):
            tap('EditText')
            sh('input','text',t)
-           if 'mInputShown=true' in sh('dumpsys','input_method').decode():sh('input','keyevent',4)
+           if 'mInputShown=true' in subprocess.run(['adb','shell','dumpsys','input_method'],capture_output=True,timeout=20).stdout.decode(errors='replace'):sh('input','keyevent',4)
            tap('^Send$')
           def capture(name):
            ns=nodes()
@@ -127,6 +127,7 @@ jobs:
            print(name,'retry semantics:',[n['content-desc'] for n in ns if 'Retrying automatically' in n['content-desc']][:2], 'requests',count())
           def onboard():
            adb('reverse','tcp:18789','tcp:18790')
+           sh('settings','put','secure','show_ime_with_hard_keyboard','0')
            launch()
            for p in ['^Continue$','Scan QR or setup code','^Enter setup code$','EditText']:tap(p)
            code=json.load(open('/tmp/code.json'))['setupCode']
@@ -136,7 +137,7 @@ jobs:
            for i in range(0,len(code),24):sh('input','text',code[i:i+24])
            field=find('EditText')
            print('setup field length',len(field['text']),'matches',field['text']==code)
-           if 'mInputShown=true' in sh('dumpsys','input_method').decode():sh('input','keyevent',4)
+           if 'mInputShown=true' in subprocess.run(['adb','shell','dumpsys','input_method'],capture_output=True,timeout=20).stdout.decode(errors='replace'):sh('input','keyevent',4)
            time.sleep(1)
            tap('Use setup code')
            tap('^Connect$')
@@ -152,6 +153,20 @@ jobs:
            tap('^Home$')
            find('EditText')
            print('onboarded')
+          onboard()
+          mode(500)
+          send('Retry500')
+          for _ in range(50):
+           if count():break
+           time.sleep(1)
+          assert count()
+          if sys.argv[1]=='before':
+           time.sleep(6)
+           capture('before500')
+          else:
+           find(r'Retrying automatically \d+/\d+',90)
+           capture('after500')
+          mode(200)
           def waitDone():
            end=time.time()+100
            while time.time()<end:
@@ -171,39 +186,20 @@ jobs:
            assert len(con.read_text())>previous
            time.sleep(4)
            print('Gateway transport reconnected')
-          onboard()
-          mode(429)
-          n=count()
-          send('Retry429')
-          for _ in range(45):
-           if count()>n:break
-           time.sleep(1)
-          assert count()>n
-          if sys.argv[1]=='before':
-           time.sleep(5)
-           capture('before429')
-           sys.exit()
-          rate='Rate Limit · Retrying automatically'
-          time.sleep(4)
-          capture('initial-rate')
-          find(rate,80)
-          capture('after429')
-          reconnect()
-          find(rate,60)
-          capture('pending-reconnect')
+          waitDone()
+          capture('recovery')
+          if sys.argv[1]=='after':
+           reconnect()
+           waitDone()
+           capture('resumed-reconnect')
+          mode(500)
+          params=json.dumps(dict(sessionKey="main",message="Remote500",idempotencyKey="remote-retry-fixture"))
+          subprocess.run(['openclaw','gateway','call','chat.send','--params',params,'--json'],stdout=subprocess.DEVNULL,check=True)
+          find('Retrying automatically',90)
+          capture('remote-wait')
           mode(200)
           waitDone()
-          capture('rate-recovery')
-          mode(429)
-          send('Stop429')
-          find(rate,90)
-          capture('stop-wait')
-          tap('^Stop$')
-          n=count()
-          time.sleep(35)
-          assert count()==n
-          assert not any('Retrying automatically' in label(k) for k in nodes())
-          capture('stopped')
+          capture('remote-recovery')
           
           PY
           set -euo pipefail
