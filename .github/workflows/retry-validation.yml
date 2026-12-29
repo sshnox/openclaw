@@ -30,11 +30,11 @@ jobs:
           install-native-deps: "false"
       - uses: actions/download-artifact@v5
         with:
-          name: baseline
+          name: play-debug
           path: /tmp/apks
           github-token: ${{ github.token }}
-          run-id: 52626043378
-      - name: Exercise before app through loopback
+          run-id: 52627390486
+      - name: Exercise after app through loopback
         run: |
           emulator -accel-check
           image='system-images;android-36;google_apis;x86_64'
@@ -57,8 +57,8 @@ jobs:
            if(b.includes('android-utility'))code=200
            else fs.appendFileSync('/tmp/count',Date.now()+' '+code+'\n')
            if(code!==200){
-             res.writeHead(code,{'content-type':'application/json',...(code===429?{'retry-after':'45'}:{})})
-             res.end(JSON.stringify({error:{type:code===429?'rate_limit_error':'server_error',message:code===429?'Rate limit reached for android-e2e in organization test on tokens per min (TPM): Limit 1000, Used 1000, Requested 20. Please try again in 45s.':'Temporary server failure'}}))
+             res.writeHead(code,{'content-type':'application/json',...(code===429?{'retry-after':'12'}:{})})
+             res.end(JSON.stringify({error:{type:code===429?'rate_limit_error':'server_error',message:code===429?'Rate limit exceeded. Try again in 12s.':'Temporary server failure'}}))
              return
            }
            let p=http.request({host:'127.0.0.1',port:18902,path:req.url,method:req.method,headers:req.headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)})
@@ -126,7 +126,7 @@ jobs:
            Path('/tmp/proof/'+name+'.png').write_bytes(adb('exec-out','screencap','-p'))
            print(name,'retry semantics:',[n['content-desc'] for n in ns if 'Retrying automatically' in n['content-desc']][:2], 'requests',count())
           def onboard():
-           adb('reverse','tcp:18789','tcp:18789')
+           adb('reverse','tcp:18789','tcp:18790')
            sh('settings','put','secure','show_ime_with_hard_keyboard','0')
            launch()
            for p in ['^Continue$','Scan QR or setup code','^Enter setup code$','EditText']:tap(p)
@@ -142,7 +142,6 @@ jobs:
            time.sleep(1)
            tap('Use setup code')
            tap('^Connect$')
-           if 'Retry connection' in label(find('Gateway paired|Retry connection',80)):tap('Retry connection')
            find('Gateway paired',70)
            for _ in range(6):
             pattern='^(Approve access and continue|Continue|Show Sidebar)$'
@@ -177,13 +176,6 @@ jobs:
           onboard()
           mode(429)
           n=count()
-          params=json.dumps(dict(sessionKey='agent:main:quota-probe',message='QuotaProbe',idempotencyKey='shared-quota-probe'))
-          subprocess.run(['openclaw','gateway','call','chat.send','--params',params,'--json'],stdout=subprocess.DEVNULL,check=True)
-          for _ in range(45):
-           if count()>0:break
-           time.sleep(1)
-          print('quota probe requests',count())
-          time.sleep(2)
           send('Retry429')
           for _ in range(45):
            if count()>n:break
@@ -193,14 +185,17 @@ jobs:
            time.sleep(5)
            capture('before429')
            sys.exit()
-          rate='Rate Limit · Retrying automatically'
+          rate=r'Retrying automatically \d+/\d+'
+          time.sleep(4)
           capture('initial-rate')
           find(rate,80)
-          capture('after429')
-          assert any(rate in n['content-desc'] for n in nodes())
+          capture('counted429')
+          reconnect()
+          find(rate,60)
+          capture('pending-reconnect')
           mode(200)
           waitDone()
-          capture('rate-recovery')
+          capture('counted-recovery')
           
           PY
           set -euo pipefail
@@ -234,10 +229,10 @@ jobs:
           openclaw gateway call device.pair.setupCode --params '{"publicUrl":"ws://127.0.0.1:18789","includeQr":false}' --json > /tmp/code.json
           jq -e '.setupCode|length>0' /tmp/code.json
           
-          python3 -u /tmp/check.py before
+          python3 -u /tmp/check.py after
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: retry-before
+          name: retry-after
           path: /tmp/proof/*.png
           retention-days: 2
