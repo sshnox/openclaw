@@ -55,10 +55,10 @@ jobs:
            for await(const chunk of req)b+=chunk
            let code=fs.existsSync('/tmp/mode')?Number(fs.readFileSync('/tmp/mode','utf8')):200
            if(b.includes('android-utility'))code=200
-           else if(b.includes('Stop429'))fs.appendFileSync('/tmp/count',Date.now()+' '+code+'\n')
+           else fs.appendFileSync('/tmp/count',Date.now()+' '+code+'\n')
            if(code!==200){
-             res.writeHead(code,{'content-type':'application/json',...(code===429?{'retry-after':'12'}:{})})
-             res.end(JSON.stringify({error:{type:code===429?'rate_limit_error':'server_error',message:code===429?'Rate limit exceeded. Try again in 12s.':'Temporary server failure'}}))
+             res.writeHead(code,{'content-type':'application/json',...(code===429?{'retry-after':'24'}:{})})
+             res.end(JSON.stringify({error:{type:code===429?'rate_limit_error':'server_error',message:code===429?'Rate limit reached for android-e2e in organization test on tokens per min (TPM): Limit 1000, Used 1000, Requested 20. Please try again in 24s.':'Temporary server failure'}}))
              return
            }
            let p=http.request({host:'127.0.0.1',port:18902,path:req.url,method:req.method,headers:req.headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)})
@@ -126,7 +126,7 @@ jobs:
            Path('/tmp/proof/'+name+'.png').write_bytes(adb('exec-out','screencap','-p'))
            print(name,'retry semantics:',[n['content-desc'] for n in ns if 'Retrying automatically' in n['content-desc']][:2], 'requests',count())
           def onboard():
-           adb('reverse','tcp:18789','tcp:18790')
+           adb('reverse','tcp:18789','tcp:18789')
            sh('settings','put','secure','show_ime_with_hard_keyboard','0')
            launch()
            for p in ['^Continue$','Scan QR or setup code','^Enter setup code$','EditText']:tap(p)
@@ -142,6 +142,7 @@ jobs:
            time.sleep(1)
            tap('Use setup code')
            tap('^Connect$')
+           if 'Retry connection' in label(find('Gateway paired|Retry connection',80)):tap('Retry connection')
            find('Gateway paired',70)
            for _ in range(6):
             pattern='^(Approve access and continue|Continue|Show Sidebar)$'
@@ -175,20 +176,25 @@ jobs:
            print('Gateway transport reconnected')
           onboard()
           mode(429)
-          send('Stop429')
-          find('Retrying automatically',100)
-          capture('stop-wait')
           n=count()
-          assert n>0
-          tap('^Stop$')
-          print('provider calls before tap',n,'after tap',count())
-          n=count()
-          capture('after-stop')
-          time.sleep(40)
-          capture('stopped')
-          print(Path('/tmp/count').read_text())
-          assert count()==n
-          assert not any('Retrying automatically' in label(k) or label(k)=='Stop' for k in nodes())
+          send('Retry429')
+          for _ in range(45):
+           if count()>n:break
+           time.sleep(1)
+          assert count()>n
+          if sys.argv[1]=='before':
+           time.sleep(5)
+           capture('before429')
+           sys.exit()
+          rate='Rate Limit · Retrying automatically'
+          time.sleep(4)
+          capture('initial-rate')
+          find(rate,80)
+          capture('after429')
+          assert any(rate in n['content-desc'] for n in nodes())
+          mode(200)
+          waitDone()
+          capture('rate-recovery')
           
           PY
           set -euo pipefail
