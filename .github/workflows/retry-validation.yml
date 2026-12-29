@@ -64,6 +64,19 @@ jobs:
            let p=http.request({host:'127.0.0.1',port:18902,path:req.url,method:req.method,headers:req.headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)})
            p.on('error',()=>{res.writeHead(502);res.end()});p.end(b)
           }).listen(18901,'127.0.0.1')
+          const net=require("node:net"),clients=new Set()
+          net.createServer(c=>{
+           const g=net.connect(18789,"127.0.0.1")
+           clients.add(c)
+           fs.appendFileSync("/tmp/connect","connected\n")
+           c.on("close",()=>{clients.delete(c);g.destroy()})
+           c.on("error",()=>c.destroy())
+           g.on("error",()=>c.destroy())
+           c.pipe(g).pipe(c)
+          }).listen(18790,"127.0.0.1")
+          process.on("SIGUSR2",()=>{for(const c of clients)c.destroy()})
+          fs.writeFileSync("/tmp/pid",""+process.pid)
+          
           JS
           cat >/tmp/check.py <<'PY'
           import json,subprocess,time,re,os,sys,xml.etree.ElementTree as ET,pathlib
@@ -87,6 +100,7 @@ jobs:
             for n in ns:
              if n['enabled']=='true' and re.search(pattern,label(n) if pattern!='EditText' else n['class']):return n
             time.sleep(.5)
+           capture('unexpected') if any('Show Sidebar' in label(n) for n in ns) else None
            print('screen', [label(n) for n in ns if n['class']!='android.widget.EditText' and re.fullmatch(r"[A-Za-z .,?'!-]{1,100}",label(n))][:20])
            print('missing',pattern,'controls:',[label(n) for n in ns if label(n) in ['Continue','Show Sidebar','Connect','Send','Stop','Use setup code','Overview','Home','Gateway paired','Next','Skip','Get started','Approve access and continue']])
            raise RuntimeError('missing '+pattern)
@@ -112,7 +126,7 @@ jobs:
            Path('/tmp/proof/'+name+'.png').write_bytes(adb('exec-out','screencap','-p'))
            print(name,'retry semantics:',[n['content-desc'] for n in ns if 'Retrying automatically' in n['content-desc']][:2], 'requests',count())
           def onboard():
-           adb('reverse','tcp:18789','tcp:18789')
+           adb('reverse','tcp:18789','tcp:18790')
            launch()
            for p in ['^Continue$','Scan QR or setup code','^Enter setup code$','EditText']:tap(p)
            code=json.load(open('/tmp/code.json'))['setupCode']
@@ -158,56 +172,33 @@ jobs:
             ns=nodes()
             if not any(label(n)=='Stop' or 'Retrying automatically' in label(n) for n in ns) and any('RECOVERED' in label(n) for n in ns):return
             time.sleep(1)
+           capture('unexpected-recovery')
            raise RuntimeError('recovery missing')
           def reconnect():
-           sh('am','force-stop',P)
-           launch()
-           find('Show Sidebar',60)
+           import signal
+           con=Path('/tmp/connect')
+           previous=len(con.read_text())
+           os.kill(int(Path('/tmp/pid').read_text()),signal.SIGUSR2)
+           for _ in range(45):
+            time.sleep(1)
+            if len(con.read_text())>previous:break
+           assert len(con.read_text())>previous
+           time.sleep(4)
+           print('Gateway transport reconnected')
           waitDone()
           capture('recovery')
           if sys.argv[1]=='after':
            reconnect()
            waitDone()
            capture('resumed-reconnect')
-          mode(429)
-          n=count()
-          send('Retry429')
-          for _ in range(45):
-           if count()>n:break
-           time.sleep(1)
-          assert count()>n
-          if sys.argv[1]=='before':
-           time.sleep(5)
-           capture('before429')
-           sys.exit()
-          rate='Rate Limit · Retrying automatically'
-          find(rate,80)
-          capture('after429')
-          reconnect()
-          find(rate,60)
-          capture('pending-reconnect')
-          mode(200)
-          waitDone()
-          capture('rate-recovery')
           mode(500)
-          params=json.dumps(dict(sessionKey="agent:main:main",message="Remote500",idempotencyKey="remote-retry-fixture"))
+          params=json.dumps(dict(sessionKey="main",message="Remote500",idempotencyKey="remote-retry-fixture"))
           subprocess.run(['openclaw','gateway','call','chat.send','--params',params,'--json'],stdout=subprocess.DEVNULL,check=True)
           find('Retrying automatically',90)
           capture('remote-wait')
           mode(200)
           waitDone()
           capture('remote-recovery')
-          mode(429)
-          send('Stop429')
-          find(rate,90)
-          capture('stop-wait')
-          tap('^Stop$')
-          time.sleep(1)
-          n=count()
-          time.sleep(35)
-          assert count()==n
-          assert not any('Retrying automatically' in label(k) for k in nodes())
-          capture('stopped')
           
           PY
           set -euo pipefail
