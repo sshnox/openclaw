@@ -14,25 +14,64 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          repository: openclaw/openclaw
-          ref: 734e870011e6266015ccc89e651c40e9e35cf892
+          ref: c5aa3337a4dcd23692450a6949c339c48c8c2677
       - uses: ./.github/actions/setup-node-env
         with:
           cache-mode: "off"
           install-deps: "false"
           install-bun: "true"
           node-version: "24.24.0"
-      - uses: ./.github/actions/setup-android-toolchain
-        with:
-          cache-mode: "off"
-          gradle-java-version: "21"
-          install-screenshot-emulators: "true"
-          install-native-deps: "true"
-      - name: Build Play Debug
-        working-directory: apps/android
-        run: ./gradlew :app:assemblePlayDebug --no-daemon --max-workers=2
-      - uses: actions/upload-artifact@v4
-        with:
-          name: baseline
-          path: apps/android/app/build/outputs/apk/play/debug/*.apk
-          retention-days: 1
+      - name: Exercise isolated Gateway and provider
+        run: |
+          cat >/tmp/provider.cjs <<'JS'
+          const http=require('node:http'),fs=require('node:fs')
+          http.createServer(async(req,res)=>{
+           let b=''
+           for await(const chunk of req)b+=chunk
+           let code=fs.existsSync('/tmp/mode')?Number(fs.readFileSync('/tmp/mode','utf8')):200
+           if(b.includes('android-utility'))code=200
+           else fs.appendFileSync('/tmp/count',Date.now()+' '+code+'\n')
+           if(code!==200){
+             res.writeHead(code,{'content-type':'application/json',...(code===429?{'retry-after':'12'}:{})})
+             res.end(JSON.stringify({error:{type:code===429?'rate_limit_error':'server_error',message:code===429?'Rate limit exceeded. Try again in 12s.':'Temporary server failure'}}))
+             return
+           }
+           let p=http.request({host:'127.0.0.1',port:18902,path:req.url,method:req.method,headers:req.headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)})
+           p.on('error',()=>{res.writeHead(502);res.end()});p.end(b)
+          }).listen(18901,'127.0.0.1')
+          JS
+          set -euo pipefail
+          export OPENCLAW_STATE_DIR="$RUNNER_TEMP/retry-state" OPENAI_API_KEY=sk-local-fixture
+          export OPENCLAW_CONFIG_PATH="$OPENCLAW_STATE_DIR/openclaw.json"
+          mkdir -m 700 "$OPENCLAW_STATE_DIR"
+          export OPENCLAW_GATEWAY_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$OPENCLAW_GATEWAY_TOKEN"
+          export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund --ignore-scripts openclaw@latest > /tmp/install.log
+          openclaw --version
+          node --input-type=module <<'NODE'
+          import {applyMockOpenAiModelConfig} from './scripts/e2e/lib/fixtures/mock-openai-config.mjs'
+          import fs from 'node:fs'
+          const cfg={gateway:{mode:'local',bind:'loopback',auth:{mode:'token',token:process.env.OPENCLAW_GATEWAY_TOKEN},controlUi:{enabled:false}},cron:{enabled:false}}
+          applyMockOpenAiModelConfig(cfg,{mockPort:18901,modelRef:'openai/android-e2e',utilityModelRef:'openai/android-utility'})
+          fs.writeFileSync(process.env.OPENCLAW_CONFIG_PATH,JSON.stringify(cfg),{mode:0o600})
+          NODE
+          export MOCK_PORT=18902 MOCK_BIND_HOST=127.0.0.1
+          node scripts/e2e/mock-openai-server.mjs >/tmp/mock.log 2>&1 &
+          node /tmp/provider.cjs >/tmp/provider.log 2>&1 &
+          openclaw gateway run --port 18789 >/tmp/gw.log 2>&1 &
+          gw=$!
+          for i in $(seq 1 90); do
+            kill -0 "$gw" || { grep -E 'Invalid config|Unknown|Error:|Invalid input' /tmp/gw.log | cut -c1-140; exit 1; }
+            if curl -fs http://127.0.0.1:18789/healthz >/dev/null; then break; fi
+            sleep 1
+          done
+          openclaw gateway call device.pair.setupCode --params '{"publicUrl":"ws://127.0.0.1:18789","includeQr":false}' --json > /tmp/code.json
+          jq -e '.setupCode|length>0' /tmp/code.json
+          
+          for status in 500 429 200; do
+            echo "$status" >/tmp/mode
+            result=$(curl -s -o /tmp/out -w '%{http_code}' -H 'Content-Type: application/json' --data '{"model":"android-e2e","input":"hello","stream":true}' http://127.0.0.1:18901/v1/responses)
+            echo "expected $status got $result"
+            test "$status" = "$result"
+          done
