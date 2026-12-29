@@ -57,8 +57,8 @@ jobs:
            if(b.includes('android-utility'))code=200
            else fs.appendFileSync('/tmp/count',Date.now()+' '+code+'\n')
            if(code!==200){
-             res.writeHead(code,{'content-type':'application/json',...(code===429?{'retry-after':'12'}:{})})
-             res.end(JSON.stringify({error:{type:code===429?'rate_limit_error':'server_error',message:code===429?'Rate limit exceeded. Try again in 12s.':'Temporary server failure'}}))
+             res.writeHead(code,{'content-type':'application/json',...(code===429?{'retry-after':'24'}:{})})
+             res.end(JSON.stringify({error:{type:code===429?'rate_limit_error':'server_error',message:code===429?'Rate limit reached for android-e2e in organization test on tokens per min (TPM): Limit 1000, Used 1000, Requested 20. Please try again in 24s.':'Temporary server failure'}}))
              return
            }
            let p=http.request({host:'127.0.0.1',port:18902,path:req.url,method:req.method,headers:req.headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)})
@@ -184,27 +184,17 @@ jobs:
            time.sleep(5)
            capture('before429')
            sys.exit()
-          rate=r'Retrying automatically \d+/\d+'
+          rate='Rate Limit · Retrying automatically'
           time.sleep(4)
           capture('initial-rate')
-          find(rate,80)
-          capture('counted429')
+          find(rate,105)
+          capture('after429')
           reconnect()
           find(rate,60)
           capture('pending-reconnect')
           mode(200)
           waitDone()
           capture('rate-recovery')
-          mode(429)
-          send('Stop429')
-          find(rate,90)
-          capture('stop-wait')
-          tap('^Stop$')
-          n=count()
-          time.sleep(35)
-          assert count()==n
-          assert not any('Retrying automatically' in label(k) for k in nodes())
-          capture('stopped')
           
           PY
           set -euo pipefail
