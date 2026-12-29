@@ -5,6 +5,7 @@ on:
     paths: [.github/workflows/retry-validation.yml]
 permissions:
   contents: read
+  actions: read
 jobs:
   android:
     if: github.repository == 'sshnox/openclaw'
@@ -21,8 +22,32 @@ jobs:
           install-deps: "false"
           install-bun: "true"
           node-version: "24.24.0"
-      - name: Exercise isolated Gateway and provider
+      - uses: ./.github/actions/setup-android-toolchain
+        with:
+          cache-mode: "off"
+          gradle-java-version: "21"
+          install-screenshot-emulators: "true"
+          install-native-deps: "false"
+      - uses: actions/download-artifact@v5
+        with:
+          name: play-debug
+          path: /tmp/apks
+          github-token: ${{ github.token }}
+          run-id: 52625487942
+      - name: Exercise after app through loopback
         run: |
+          emulator -accel-check
+          image='system-images;android-36;google_apis;x86_64'
+          avdmanager create avd -n retry -k "$image" <<< no
+          emulator -avd retry -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader > /tmp/emulator.log 2>&1 &
+          timeout 300 adb wait-for-device || { tail -60 /tmp/emulator.log; exit 1; }
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          adb install -g "$(find /tmp/apks -name '*.apk' -print -quit)"
+          adb shell getprop ro.build.version.release
+          adb shell wm size 1080x2160
+          adb shell wm density 380
+          adb shell input keyevent 82
+          mkdir -p /tmp/proof
           cat >/tmp/provider.cjs <<'JS'
           const http=require('node:http'),fs=require('node:fs')
           http.createServer(async(req,res)=>{
@@ -40,6 +65,142 @@ jobs:
            p.on('error',()=>{res.writeHead(502);res.end()});p.end(b)
           }).listen(18901,'127.0.0.1')
           JS
+          cat >/tmp/check.py <<'PY'
+          import json,subprocess,time,re,os,sys,xml.etree.ElementTree as ET,pathlib
+          from pathlib import Path
+          P='ai.openclaw.app.debug'
+          def adb(*args):
+           return subprocess.check_output(['adb',*map(str,args)],timeout=25)
+          def sh(*args):return adb('shell',*args)
+          def nodes():
+           for _ in range(4):
+            try:
+             sh('uiautomator','dump','/sdcard/u.xml')
+             return [n.attrib for n in ET.fromstring(adb('exec-out','cat','/sdcard/u.xml')).iter('node')]
+            except Exception:time.sleep(1)
+           raise RuntimeError("cannot dump UI")
+          def label(n):return (n['text']+' '+n['content-desc']).strip()
+          def find(pattern,timeout=45):
+           end=time.time()+timeout
+           while time.time()<end:
+            ns=nodes()
+            for n in ns:
+             if n['enabled']=='true' and re.search(pattern,label(n) if pattern!='EditText' else n['class']):return n
+            time.sleep(.5)
+           print('missing',pattern,'controls:',[label(n) for n in ns if label(n) in ['Continue','Show Sidebar','Connect','Send','Stop','Use setup code','Overview','Home','Gateway paired','Next','Skip','Get started','Approve access and continue']])
+           raise RuntimeError('missing '+pattern)
+          def tap(pattern,timeout=45):
+           n=find(pattern,timeout)
+           x,y,r,b=map(int,re.findall(r'\d+',n['bounds']))
+           sh('input','tap',(x+r)//2,(b+y)//2)
+           time.sleep(.55)
+          def launch():
+           sh('am','start','-W','-n',P+'/ai.openclaw.app.MainActivity')
+          def mode(i):Path('/tmp/mode').write_text(str(i))
+          def count():return len(Path('/tmp/count').read_text().splitlines()) if Path('/tmp/count').exists() else 0
+          def send(t):
+           tap('EditText')
+           sh('input','text',t)
+           tap('^Send$')
+          def capture(name):
+           ns=nodes()
+           assert any('Show Sidebar' in label(n) for n in ns)
+           assert not any(re.search(r'https?://|ws[s]?://|[a-zA-Z0-9_-]{32,}',label(n)) for n in ns)
+           Path('/tmp/proof/'+name+'.png').write_bytes(adb('exec-out','screencap','-p'))
+           print(name,'retry semantics:',[n['content-desc'] for n in ns if 'Retrying automatically' in n['content-desc']][:2], 'requests',count())
+          def onboard():
+           adb('reverse','tcp:18789','tcp:18789')
+           launch()
+           for p in ['^Continue$','Scan QR or setup code','^Enter setup code$','EditText']:tap(p)
+           code=json.load(open('/tmp/code.json'))['setupCode']
+           assert re.fullmatch('[a-zA-Z0-9_=-]+',code)
+           sh('input','text',code)
+           tap('Use setup code')
+           tap('^Connect$')
+           find('Gateway paired',70)
+           for _ in range(6):
+            pattern='^(Approve access and continue|Continue|Show Sidebar)$'
+            if label(find(pattern,70))=='Show Sidebar':break
+            tap(pattern)
+           tap('Show Sidebar')
+           tap('^Overview$')
+           find('^Online$')
+           tap('Show Sidebar')
+           tap('^Home$')
+           find('EditText')
+           print('onboarded')
+          onboard()
+          mode(500)
+          send('Retry500')
+          for _ in range(50):
+           if count():break
+           time.sleep(1)
+          assert count()
+          if sys.argv[1]=='before':
+           time.sleep(6)
+           capture('before500')
+          else:
+           find(r'Retrying automatically \d+/\d+',90)
+           capture('after500')
+          mode(200)
+          def waitDone():
+           end=time.time()+100
+           while time.time()<end:
+            ns=nodes()
+            if not any(label(n)=='Stop' or 'Retrying automatically' in label(n) for n in ns) and any('RECOVERED' in label(n) for n in ns):return
+            time.sleep(1)
+           raise RuntimeError('recovery missing')
+          def reconnect():
+           sh('am','force-stop',P)
+           launch()
+           find('Show Sidebar',60)
+          waitDone()
+          capture('recovery')
+          if sys.argv[1]=='after':
+           reconnect()
+           waitDone()
+           capture('resumed-reconnect')
+          mode(429)
+          n=count()
+          send('Retry429')
+          for _ in range(45):
+           if count()>n:break
+           time.sleep(1)
+          assert count()>n
+          if sys.argv[1]=='before':
+           time.sleep(5)
+           capture('before429')
+           sys.exit()
+          rate='Rate Limit · Retrying automatically'
+          find(rate,80)
+          capture('after429')
+          reconnect()
+          find(rate,60)
+          capture('pending-reconnect')
+          mode(200)
+          waitDone()
+          capture('rate-recovery')
+          mode(500)
+          params=json.dumps(dict(sessionKey="agent:main:main",message="Remote500",idempotencyKey="remote-retry-fixture"))
+          subprocess.run(['openclaw','gateway','call','chat.send','--params',params,'--json'],stdout=subprocess.DEVNULL,check=True)
+          find('Retrying automatically',90)
+          capture('remote-wait')
+          mode(200)
+          waitDone()
+          capture('remote-recovery')
+          mode(429)
+          send('Stop429')
+          find(rate,90)
+          capture('stop-wait')
+          tap('^Stop$')
+          time.sleep(1)
+          n=count()
+          time.sleep(27)
+          assert count()==n
+          assert not any('Retrying automatically' in label(k) for k in nodes())
+          capture('stopped')
+          
+          PY
           set -euo pipefail
           export OPENCLAW_STATE_DIR="$RUNNER_TEMP/retry-state" OPENAI_API_KEY=sk-local-fixture
           export OPENCLAW_CONFIG_PATH="$OPENCLAW_STATE_DIR/openclaw.json"
@@ -47,7 +208,7 @@ jobs:
           export OPENCLAW_GATEWAY_TOKEN="$(openssl rand -hex 32)"
           echo "::add-mask::$OPENCLAW_GATEWAY_TOKEN"
           export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
-          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund --ignore-scripts openclaw@latest > /tmp/install.log
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund --ignore-scripts openclaw@2026.12.23 > /tmp/install.log
           openclaw --version
           node --input-type=module <<'NODE'
           import {applyMockOpenAiModelConfig} from './scripts/e2e/lib/fixtures/mock-openai-config.mjs'
@@ -56,6 +217,8 @@ jobs:
           applyMockOpenAiModelConfig(cfg,{mockPort:18901,modelRef:'openai/android-e2e',utilityModelRef:'openai/android-utility'})
           fs.writeFileSync(process.env.OPENCLAW_CONFIG_PATH,JSON.stringify(cfg),{mode:0o600})
           NODE
+          export MOCK_RESPONSE_CONTROL=/tmp/response.json
+          echo '{"models":{"android-e2e":{"text":"RECOVERED","chunkDelayMs":250},"android-utility":{"text":"utility"}}}' >/tmp/response.json
           export MOCK_PORT=18902 MOCK_BIND_HOST=127.0.0.1
           node scripts/e2e/mock-openai-server.mjs >/tmp/mock.log 2>&1 &
           node /tmp/provider.cjs >/tmp/provider.log 2>&1 &
@@ -69,9 +232,10 @@ jobs:
           openclaw gateway call device.pair.setupCode --params '{"publicUrl":"ws://127.0.0.1:18789","includeQr":false}' --json > /tmp/code.json
           jq -e '.setupCode|length>0' /tmp/code.json
           
-          for status in 500 429 200; do
-            echo "$status" >/tmp/mode
-            result=$(curl -s -o /tmp/out -w '%{http_code}' -H 'Content-Type: application/json' --data '{"model":"android-e2e","input":"hello","stream":true}' http://127.0.0.1:18901/v1/responses)
-            echo "expected $status got $result"
-            test "$status" = "$result"
-          done
+          python3 -u /tmp/check.py after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retry-after
+          path: /tmp/proof/*.png
+          retention-days: 2
