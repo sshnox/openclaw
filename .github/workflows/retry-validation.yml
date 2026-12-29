@@ -55,7 +55,7 @@ jobs:
            for await(const chunk of req)b+=chunk
            let code=fs.existsSync('/tmp/mode')?Number(fs.readFileSync('/tmp/mode','utf8')):200
            if(b.includes('android-utility'))code=200
-           else fs.appendFileSync('/tmp/count',Date.now()+' '+code+'\n')
+           else if(b.includes('Stop429'))fs.appendFileSync('/tmp/count',Date.now()+' '+code+'\n')
            if(code!==200){
              res.writeHead(code,{'content-type':'application/json',...(code===429?{'retry-after':'12'}:{})})
              res.end(JSON.stringify({error:{type:code===429?'rate_limit_error':'server_error',message:code===429?'Rate limit exceeded. Try again in 12s.':'Temporary server failure'}}))
@@ -154,20 +154,6 @@ jobs:
            tap('^Home$')
            find('EditText')
            print('onboarded')
-          onboard()
-          mode(500)
-          send('Retry500')
-          for _ in range(50):
-           if count():break
-           time.sleep(1)
-          assert count()
-          if sys.argv[1]=='before':
-           time.sleep(6)
-           capture('before500')
-          else:
-           find(r'Retrying automatically \d+/\d+',90)
-           capture('after500')
-          mode(200)
           def waitDone():
            end=time.time()+100
            while time.time()<end:
@@ -187,28 +173,22 @@ jobs:
            assert len(con.read_text())>previous
            time.sleep(4)
            print('Gateway transport reconnected')
-          waitDone()
-          capture('recovery')
-          if sys.argv[1]=='after':
-           reconnect()
-           waitDone()
-           capture('resumed-reconnect')
-          mode(500)
-          def rpc(method,params):
-           return json.loads(subprocess.check_output(['openclaw','gateway','call',method,'--params',json.dumps(params),'--json']))
-          sessions=rpc('sessions.list',{})['sessions']
-          print('sessions',len(sessions))
-          key=next(row['key'] for row in sessions if 'Retry500' in json.dumps(rpc('chat.history',{'sessionKey':row['key'],'limit':4})))
-          print('matched the Android conversation')
-          params=json.dumps(dict(sessionKey=key,message="Remote500",idempotencyKey="remote-retry-fixture"))
-          subprocess.run(['openclaw','gateway','call','chat.send','--params',params,'--json'],stdout=subprocess.DEVNULL,check=True)
-          find('Retrying automatically',70)
-          capture('remote-wait')
-          mode(200)
-          find('Remote500',65)
-          waitDone()
-          assert sum('RECOVERED' in label(n) for n in nodes())>=2
-          capture('remote-recovery')
+          onboard()
+          mode(429)
+          send('Stop429')
+          find('Retrying automatically',100)
+          capture('stop-wait')
+          n=count()
+          assert n>0
+          tap('^Stop$')
+          print('provider calls before tap',n,'after tap',count())
+          n=count()
+          capture('after-stop')
+          time.sleep(40)
+          capture('stopped')
+          print(Path('/tmp/count').read_text())
+          assert count()==n
+          assert not any('Retrying automatically' in label(k) or label(k)=='Stop' for k in nodes())
           
           PY
           set -euo pipefail
