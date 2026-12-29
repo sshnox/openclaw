@@ -30,11 +30,11 @@ jobs:
           install-native-deps: "false"
       - uses: actions/download-artifact@v5
         with:
-          name: play-debug
+          name: baseline
           path: /tmp/apks
           github-token: ${{ github.token }}
-          run-id: 52627390486
-      - name: Exercise after app through loopback
+          run-id: 52626043378
+      - name: Exercise before app through loopback
         run: |
           emulator -accel-check
           image='system-images;android-36;google_apis;x86_64'
@@ -183,8 +183,8 @@ jobs:
            time.sleep(1)
           assert count()>n
           if sys.argv[1]=='before':
-           time.sleep(5)
-           capture('before429')
+           time.sleep(11)
+           capture('before-rate')
            sys.exit()
           rate='Rate Limit · Retrying automatically'
           time.sleep(4)
@@ -228,10 +228,10 @@ jobs:
           openclaw gateway call device.pair.setupCode --params '{"publicUrl":"ws://127.0.0.1:18789","includeQr":false}' --json > /tmp/code.json
           jq -e '.setupCode|length>0' /tmp/code.json
           
-          python3 -u /tmp/check.py after
+          python3 -u /tmp/check.py before
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: retry-after
+          name: retry-before
           path: /tmp/proof/*.png
           retention-days: 2
