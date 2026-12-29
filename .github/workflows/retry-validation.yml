@@ -153,20 +153,6 @@ jobs:
            tap('^Home$')
            find('EditText')
            print('onboarded')
-          onboard()
-          mode(500)
-          send('Retry500')
-          for _ in range(50):
-           if count():break
-           time.sleep(1)
-          assert count()
-          if sys.argv[1]=='before':
-           time.sleep(6)
-           capture('before500')
-          else:
-           find(r'Retrying automatically \d+/\d+',90)
-           capture('after500')
-          mode(200)
           def waitDone():
            end=time.time()+100
            while time.time()<end:
@@ -186,20 +172,39 @@ jobs:
            assert len(con.read_text())>previous
            time.sleep(4)
            print('Gateway transport reconnected')
-          waitDone()
-          capture('recovery')
-          if sys.argv[1]=='after':
-           reconnect()
-           waitDone()
-           capture('resumed-reconnect')
-          mode(500)
-          params=json.dumps(dict(sessionKey="main",message="Remote500",idempotencyKey="remote-retry-fixture"))
-          subprocess.run(['openclaw','gateway','call','chat.send','--params',params,'--json'],stdout=subprocess.DEVNULL,check=True)
-          find('Retrying automatically',90)
-          capture('remote-wait')
+          onboard()
+          mode(429)
+          n=count()
+          send('Retry429')
+          for _ in range(45):
+           if count()>n:break
+           time.sleep(1)
+          assert count()>n
+          if sys.argv[1]=='before':
+           time.sleep(5)
+           capture('before429')
+           sys.exit()
+          rate=r'Retrying automatically \d+/\d+'
+          time.sleep(4)
+          capture('initial-rate')
+          find(rate,80)
+          capture('counted429')
+          reconnect()
+          find(rate,60)
+          capture('pending-reconnect')
           mode(200)
           waitDone()
-          capture('remote-recovery')
+          capture('rate-recovery')
+          mode(429)
+          send('Stop429')
+          find(rate,90)
+          capture('stop-wait')
+          tap('^Stop$')
+          n=count()
+          time.sleep(35)
+          assert count()==n
+          assert not any('Retrying automatically' in label(k) for k in nodes())
+          capture('stopped')
           
           PY
           set -euo pipefail
