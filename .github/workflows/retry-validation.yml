@@ -9,27 +9,40 @@ jobs:
   android:
     if: github.repository == 'sshnox/openclaw'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
           ref: 37e2d835bef16533d713aa074ea1a17f0f67e512
-      - name: Verify emulator and build Play Debug
+      - uses: ./.github/actions/setup-node-env
+        with:
+          cache-mode: "off"
+          install-deps: "false"
+          install-bun: "true"
+          node-version: "24.24.0"
+      - uses: ./.github/actions/setup-android-toolchain
+        with:
+          cache-mode: "off"
+          gradle-java-version: "21"
+          install-screenshot-emulators: "true"
+          install-native-deps: "true"
+      - name: Build Play Debug
+        working-directory: apps/android
+        run: ./gradlew :app:assemblePlayDebug --no-daemon --max-workers=2
+      - name: Boot and install
         run: |
           set -euo pipefail
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          test -c /dev/kvm
-          sudo setfacl -m u:"$USER":rw /dev/kvm
-          sdkmanager "emulator" "platform-tools" "platforms;android-37" "build-tools;36.0.0"
           emulator -accel-check
-          image='system-images;android-35;google_apis;x86_64'
-          sdkmanager "$image"
+          image='system-images;android-36;google_apis;x86_64'
           avdmanager create avd -n retry -k "$image" <<< no
-          emulator -avd retry -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
-          timeout 300 adb wait-for-device
+          emulator -avd retry -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader > /tmp/emulator.log 2>&1 &
+          timeout 300 adb wait-for-device || { tail -60 /tmp/emulator.log; exit 1; }
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
           cd apps/android
-          ./gradlew :app:assemblePlayDebug --no-daemon
           adb install "$(find app/build/outputs/apk/play/debug -name '*.apk' -print -quit)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: play-debug
+          path: apps/android/app/build/outputs/apk/play/debug/*.apk
+          retention-days: 1
