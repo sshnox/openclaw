@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          ref: 2f7b6bc5cbe08df881de88a2c831cc74be8ac45b
+          ref: d22525f03d6b656edca39cb96fac3878014bb2e7
       - uses: ./.github/actions/setup-node-env
         with:
           cache-mode: "off"
