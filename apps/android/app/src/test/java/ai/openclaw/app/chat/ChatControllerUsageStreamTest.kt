@@ -116,8 +116,8 @@ class ChatControllerUsageStreamTest {
       fun waitAt(seq: Int) {
         controller.handleGatewayEvent("agent", """{"sessionKey":"main","runId":"$runId","seq":$seq,"ts":12,"stream":"run_status","data":{"phase":"retrying","reason":"rate_limit","message":"Retry in 12s"}}""")
       }
-      fun reconnect() {
-        val event = """{"runId":"$runId","seq":4,"stream":"assistant","data":{"text":"ok"}}"""
+      fun reconnect(stream: String = "assistant", seq: Int = 4, data: String = "{}") {
+        val event = """{"runId":"$runId","seq":$seq,"stream":"$stream","data":$data}"""
         gateway.respondWith(
           "chat.history",
           """{"sessionId":"session-1","messages":[],"inFlightRun":{"runId":"$runId","text":"ok","events":[$event]}}""",
@@ -133,6 +133,11 @@ class ChatControllerUsageStreamTest {
       waitAt(5)
       reconnect()
       assertEquals("rate_limit", presentation.value.retry?.reason)
+      reconnect("tool", 6, """{"phase":"start","toolCallId":"tool-1","name":"read"}""")
+      assertNull(presentation.value.retry)
+      waitAt(7)
+      reconnect("item", 8, """{"kind":"preamble","itemId":"item-1"}""")
+      assertNull(presentation.value.retry)
     }
 
   @Test
@@ -141,6 +146,7 @@ class ChatControllerUsageStreamTest {
     runTest {
       val (controller, gateway, runId) = startRun()
       val event = """{"runId":"$runId","seq":4,"stream":"run_status","data":{"phase":"retrying","attempt":2,"maxAttempts":4}}"""
+      controller.handleGatewayEvent("agent", usagePayload(runId, 5L, "15"))
       val foreign = """{"runId":"another-run","seq":5,"stream":"run_status","data":{"phase":"retrying","attempt":3,"maxAttempts":4}}"""
       gateway.respondWith(
         "chat.history",
@@ -149,10 +155,11 @@ class ChatControllerUsageStreamTest {
       controller.handleGatewayEvent("seqGap", null)
       runCurrent()
       val presentation = controller.selectedActiveRunPresentation
+      assertEquals(15L, presentation.value.outputTokens)
       assertEquals(ChatRunRetry(2L, 4L, null), presentation.value.retry)
       controller.handleGatewayEvent("agent", """{"sessionKey":"main","runId":"$runId","seq":3,"ts":14,"stream":"assistant","data":{"text":"old"}}""")
       assertEquals(ChatRunRetry(2L, 4L, null), presentation.value.retry)
-      controller.handleGatewayEvent("agent", """{"sessionKey":"main","runId":"$runId","seq":5,"ts":15,"stream":"assistant","data":{"text":"ok"}}""")
+      controller.handleGatewayEvent("agent", """{"sessionKey":"main","runId":"$runId","seq":6,"ts":15,"stream":"assistant","data":{"text":"ok"}}""")
       assertNull(presentation.value.retry)
     }
 
