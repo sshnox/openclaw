@@ -24,7 +24,7 @@ jobs:
           node-version: "24.24.0"
       - name: Extend admission spacing and finishing for device inspection
         run: |
-          sed -i '/lifecycle.emitFinishing(terminal);/a\        await new Promise(resolve => setTimeout(resolve, 45000));' src/agents/command/run-embedded-attempt.ts
+          sed -i '/params.state.maintenanceAuthProfile = candidate.maintenanceAuthProfile;/i\            if (!candidate.result.meta.error) await new Promise(resolve => setTimeout(resolve, 45000));' src/auto-reply/reply/agent-runner-fallback-candidate.ts
           pnpm build:runtime
           mkdir -p "$RUNNER_TEMP/cli/node_modules/.bin"
           printf '#!/bin/bash\nexec node "%s/openclaw.mjs" "$@"\n' "$PWD" > "$RUNNER_TEMP/cli/node_modules/.bin/openclaw"
@@ -246,7 +246,7 @@ jobs:
           phase('pause')
           mode(200)
           for _ in range(110):
-           if any(e.get('live')=='finishing' for e in trace()):break
+           if any(e.get('live')=='finishing' for e in trace() if e['at']>next((v['at'] for v in trace() if v.get('code')==200),float('inf'))):break
            time.sleep(1)
           else:raise RuntimeError('finishing event missing')
           phase('finishing')
@@ -542,12 +542,15 @@ jobs:
            if count()>0:break
            time.sleep(1)
           time.sleep(2)
+          params=json.dumps(dict(sessionKey='agent:main:quota-ahead',message='QuotaProbeAhead',idempotencyKey='quota-ahead'))
+          subprocess.run(['openclaw','gateway','call','chat.send','--params',params,'--json'],stdout=subprocess.DEVNULL,check=True)
+          time.sleep(4)
           send('Queue429')
           rate='Rate Limit · Retrying automatically'
           find(rate,80)
           capture('queued')
           mode(200)
-          for _ in range(80):
+          for _ in range(130):
            if any(e.get('provider')=='probe' and e.get('code')==200 for e in trace()):break
            time.sleep(0.5)
           else:raise RuntimeError('probe never admitted')
