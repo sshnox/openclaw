@@ -172,27 +172,55 @@ class ChatControllerUsageStreamTest {
 
   @Test
   @OptIn(ExperimentalCoroutinesApi::class)
-  fun legacyHistoryAfterToolWorkDoesNotReviveExpiredRateLimit() =
+  fun queuedRateLimitSurvivesEligibilityUntilThisRunRestarts() =
     runTest {
       val (controller, gateway, id) = startRun()
       val presentation = controller.selectedActiveRunPresentation
-      fun recover(seq: Int, retryAt: Long) {
-        val tool = """{"runId":"$id","seq":2,"stream":"tool","data":{"phase":"result","toolCallId":"read-1"}}"""
-        val status = """{"runId":"$id","seq":$seq,"stream":"run_status","data":{"phase":"retrying","reason":"rate_limit","retryAt":$retryAt}}"""
+      fun recover(seq: Int, phase: String) {
+        val status = """{"runId":"$id","seq":$seq,"stream":"run_status","data":{"phase":"$phase","reason":"rate_limit","retryAt":1}}"""
         gateway.respondWith(
           "chat.history",
-          """{"sessionId":"session-1","messages":[],"inFlightRun":{"runId":"$id","text":"","events":[$tool,$status]}}""",
+          """{"sessionId":"session-1","messages":[],"inFlightRun":{"runId":"$id","text":"","events":[$status]}}""",
         )
         controller.handleGatewayEvent("seqGap", null)
         runCurrent()
       }
-      recover(3, 1L)
+      recover(7, "retrying")
+      assertEquals("rate_limit", presentation.value.retry?.reason)
+      recover(7, "retrying")
+      assertEquals("rate_limit", presentation.value.retry?.reason)
+      recover(8, "starting_model")
       assertNull(presentation.value.retry)
-      recover(4, System.currentTimeMillis() + 60_000)
+      recover(7, "retrying")
+      assertNull(presentation.value.retry)
+    }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun finishingClearsOlderRetryWithoutSettlingTheRun() =
+    runTest {
+      val (controller, gateway, id) = startRun()
+      val presentation = controller.selectedActiveRunPresentation
+      fun event(seq: Int, stream: String, phase: String) =
+        """{"sessionKey":"main","runId":"$id","seq":$seq,"ts":12,"stream":"$stream","data":{"phase":"$phase"}}"""
+      controller.handleGatewayEvent("agent", event(7, "run_status", "retrying"))
+      controller.handleGatewayEvent("agent", event(6, "lifecycle", "finishing"))
       assertNotNull(presentation.value.retry)
-      recover(3, 1L)
+      val finishing = event(14, "lifecycle", "finishing")
+      gateway.respondWith(
+        "chat.history",
+        """{"sessionId":"session-1","messages":[],"inFlightRun":{"runId":"$id","text":"","events":[$finishing]}}""",
+      )
+      controller.handleGatewayEvent("seqGap", null)
+      runCurrent()
+      assertEquals(id, presentation.value.runId)
+      assertNull(presentation.value.retry)
+      controller.handleGatewayEvent("agent", event(7, "run_status", "retrying"))
+      assertNull(presentation.value.retry)
+      controller.handleGatewayEvent("agent", event(15, "run_status", "retrying"))
       assertNotNull(presentation.value.retry)
-      recover(4, 1L)
+      controller.handleGatewayEvent("agent", event(16, "lifecycle", "finishing"))
+      assertEquals(id, presentation.value.runId)
       assertNull(presentation.value.retry)
     }
 
