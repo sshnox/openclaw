@@ -1,0 +1,17 @@
+{"phase":"normal","active":false,"textLength":0,"events":[]}
+{"phase":"normal","active":true,"textLength":0,"events":[]}
+{"live":"preparing_workspace","seq":1}
+{"live":"preparing_context","seq":2}
+{"live":"starting_model","seq":4}
+{"live":"retrying","seq":7}
+{"fixture":"usage before history","seq":8,"outputTokens":15}
+{"phase":"pending","active":true,"textLength":0,"events":[{"seq":7,"stream":"run_status","phase":"retrying","keys":["phase","message","retryAttempt","maxRetries","delayMs","retryAt","attempt","maxAttempts","reason"]}]}
+{"phase":"pending","active":true,"textLength":0,"events":[{"seq":7,"stream":"run_status","phase":"retrying","keys":["phase","message","retryAttempt","maxRetries","delayMs","retryAt","attempt","maxAttempts","reason"]}]}
+{"live":"preparing_context","seq":9}
+{"live":"starting_model","seq":11}
+{"phase":"pause","active":true,"textLength":9,"events":[{"seq":13,"stream":"assistant","keys":[]}]}
+{"phase":"pause","active":true,"textLength":9,"events":[{"seq":13,"stream":"assistant","keys":[]}]}
+{"phase":"streaming","active":true,"textLength":9,"events":[{"seq":13,"stream":"assistant","keys":[]}]}
+{"phase":"streaming","active":true,"textLength":9,"events":[{"seq":13,"stream":"assistant","keys":[]}]}
+{"phase":"streaming","active":false,"textLength":0,"events":[]}
+{"phase":"streaming","active":false,"textLength":0,"events":[]}
