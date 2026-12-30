@@ -19,9 +19,16 @@ jobs:
       - uses: ./.github/actions/setup-node-env
         with:
           cache-mode: "off"
-          install-deps: "false"
+          install-deps: "true"
           install-bun: "true"
           node-version: "24.24.0"
+      - name: Build Gateway containing offline waits
+        run: |
+          grep 'Waiting for network' src/agents/embedded-agent-runner/run/attempt-recovery.ts
+          pnpm build:runtime
+          mkdir -p "$RUNNER_TEMP/cli/node_modules/.bin"
+          printf '#!/bin/bash\nexec node "%s/openclaw.mjs" "$@"\n' "$PWD" > "$RUNNER_TEMP/cli/node_modules/.bin/openclaw"
+          chmod +x "$RUNNER_TEMP/cli/node_modules/.bin/openclaw"
       - uses: ./.github/actions/setup-android-toolchain
         with:
           cache-mode: "off"
@@ -170,7 +177,6 @@ jobs:
           export OPENCLAW_GATEWAY_TOKEN="$(openssl rand -hex 32)"
           echo "::add-mask::$OPENCLAW_GATEWAY_TOKEN"
           export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
-          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund --ignore-scripts openclaw@2026.12.23 > /tmp/install.log
           openclaw --version
           node --input-type=module <<'NODE'
           import {applyMockOpenAiModelConfig} from './scripts/e2e/lib/fixtures/mock-openai-config.mjs'
