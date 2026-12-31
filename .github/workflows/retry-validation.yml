@@ -192,10 +192,14 @@ jobs:
            if 'Retry connection' in label(find('Gateway paired|Retry connection',80)):tap('Retry connection')
            find('Gateway paired',70)
            for _ in range(6):
-            pattern='^(Approve access and continue|Continue|Show Sidebar)$'
-            if label(find(pattern,70))=='Show Sidebar':break
-            tap(pattern)
-           tap('Show Sidebar')
+            pattern='^(Approve access and continue|Continue|Show Sidebar|Overview)$'
+            target=label(find(pattern,70))
+            if target=='Overview':break
+            if target=='Show Sidebar':
+             tap('Show Sidebar')
+             break
+            tap('^(Approve access and continue|Continue)$')
+            time.sleep(2)
            tap('^Overview$')
            find('^Online$')
            tap('Show Sidebar')
