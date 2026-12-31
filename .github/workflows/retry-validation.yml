@@ -183,9 +183,9 @@ jobs:
            sh('settings','put','secure','show_ime_with_hard_keyboard','0')
            sh('input','keyevent','KEYCODE_MOVE_HOME')
            time.sleep(2)
-           for i in range(0,len(code),8):
-            time.sleep(.25)
-            if subprocess.run(['adb','shell','input','text',code[i:i+8]],capture_output=True).returncode:raise RuntimeError('setup input interrupted')
+           for i,ch in enumerate(code):
+            if subprocess.run(['adb','shell','input','text',ch],capture_output=True).returncode:raise RuntimeError('setup input interrupted')
+            time.sleep(.12)
            field=find('EditText')
            print('setup field length',len(field['text']),'matches',field['text']==code)
            if 'mInputShown=true' in subprocess.run(['adb','shell','dumpsys','input_method'],capture_output=True,timeout=20).stdout.decode(errors='replace'):subprocess.run(['adb','shell','input','keyevent','4'],capture_output=True)
