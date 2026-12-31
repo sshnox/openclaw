@@ -181,8 +181,10 @@ jobs:
            assert re.fullmatch('[a-zA-Z0-9_=-]+',code)
            sh('settings','put','secure','show_ime_with_hard_keyboard','0')
            sh('input','keyevent','KEYCODE_MOVE_HOME')
-           for i in range(0,len(code),12):
-            if subprocess.run(['adb','shell','input','text',code[i:i+12]],capture_output=True).returncode:raise RuntimeError('setup input interrupted')
+           time.sleep(2)
+           for i in range(0,len(code),8):
+            time.sleep(.25)
+            if subprocess.run(['adb','shell','input','text',code[i:i+8]],capture_output=True).returncode:raise RuntimeError('setup input interrupted')
            field=find('EditText')
            print('setup field length',len(field['text']),'matches',field['text']==code)
            if 'mInputShown=true' in subprocess.run(['adb','shell','dumpsys','input_method'],capture_output=True,timeout=20).stdout.decode(errors='replace'):subprocess.run(['adb','shell','input','keyevent','4'],capture_output=True)
