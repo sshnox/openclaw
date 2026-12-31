@@ -1,4 +1,5 @@
 name: Android retry validation
+# clean finishing rerun
 on:
   push:
     branches: [validation/android-retry-235562]
